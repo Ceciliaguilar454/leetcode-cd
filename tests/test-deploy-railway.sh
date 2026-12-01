@@ -106,10 +106,16 @@ EOF
   fi
 }
 
-# Crea un ejecutable mock de curl controlado por variables de entorno MOCK_*.
+# Crea ejecutables mock de docker y curl controlados por variables de entorno MOCK_*.
 setup_mock_curl() {
   local mock_bin="$1"
   mkdir -p "$mock_bin"
+  cat > "$mock_bin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "info" || "$*" == manifest\ inspect\ * ]]
+EOF
+  chmod +x "$mock_bin/docker"
   cat > "$mock_bin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -268,6 +274,7 @@ done
 c2=$(run_case "missing_health")
 write_sample_config "$c2/cfg.json" "" "false"
 out=$(
+  PATH="$c2/bin:$PATH" \
   RAILWAY_API_TOKEN="dry-run-token" \
   SKIP_IMAGE_VALIDATION="true" \
   DRY_RUN="true" \
@@ -284,6 +291,7 @@ assert_contains "$out" "healthUrl" "Missing healthUrl error mentions healthUrl"
 c2b=$(run_case "bad_health_scheme")
 write_sample_config "$c2b/cfg.json" "ftp://example.com/health" "true"
 out=$(
+  PATH="$c2b/bin:$PATH" \
   RAILWAY_API_TOKEN="dry-run-token" \
   SKIP_IMAGE_VALIDATION="true" \
   DRY_RUN="true" \
@@ -299,6 +307,7 @@ fi
 c2c=$(run_case "health_with_space")
 write_sample_config "$c2c/cfg.json" "https://api.example.com/health check" "true"
 out=$(
+  PATH="$c2c/bin:$PATH" \
   RAILWAY_API_TOKEN="dry-run-token" \
   SKIP_IMAGE_VALIDATION="true" \
   DRY_RUN="true" \

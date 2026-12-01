@@ -20,6 +20,7 @@ cp "$REPO_ROOT"/scripts/*.sh "$SANDBOX/scripts/"
 chmod +x "$SANDBOX"/scripts/*.sh
 
 export CALL_LOG="$TEST_ROOT/calls.log"
+export DEPLOY_POLL_COUNT_FILE="$TEST_ROOT/deploy-poll.count"
 cat > "$TEST_ROOT/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -31,9 +32,34 @@ cat > "$TEST_ROOT/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'curl %s\n' "$*" >> "$CALL_LOG"
-# Nunca se ejecuta curl real. Solo se simulan las mutaciones de Railway.
-[[ "$*" == *https://backboard.railway.app/graphql/v2* ]] || exit 97
-printf '%s\n' '{"data":{"serviceInstanceUpdate":true,"serviceInstanceDeploy":true}}'
+# Nunca se ejecuta curl real. Solo se simulan Railway GraphQL y /health.
+if [[ "$*" == *https://backboard.railway.app/graphql/v2* ]]; then
+  if [[ "$*" == *"deployments("* ]]; then
+    count=0
+    if [[ -f "$DEPLOY_POLL_COUNT_FILE" ]]; then
+      count=$(cat "$DEPLOY_POLL_COUNT_FILE")
+    fi
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$DEPLOY_POLL_COUNT_FILE"
+    if [[ "$count" -eq 1 ]]; then
+      printf '%s\n' '{"data":{"deployments":{"edges":[]}}}'
+    else
+      printf '%s\n' '{"data":{"deployments":{"edges":[{"node":{"id":"cd-003-dep-1","status":"SUCCESS"}}]}}}'
+    fi
+    exit 0
+  fi
+  if [[ "$*" == *"serviceInstance("* ]]; then
+    printf '%s\n' '{"data":{"serviceInstance":{"source":{"image":"ditmar/api-leetcode:0.1.0"}}}}'
+    exit 0
+  fi
+  printf '%s\n' '{"data":{"serviceInstanceUpdate":true,"serviceInstanceDeploy":true}}'
+  exit 0
+fi
+if [[ "$*" == *https://*.up.railway.app/health* ]]; then
+  printf '%s\n' '{"status":"ok"}'
+  exit 0
+fi
+exit 97
 MOCK
 chmod +x "$TEST_ROOT/bin/docker" "$TEST_ROOT/bin/curl"
 export PATH="$TEST_ROOT/bin:$PATH"
@@ -41,6 +67,7 @@ unset DOCKERHUB_TOKEN DOCKERHUB_USERNAME TARGET_ENV
 export RAILWAY_API_TOKEN="cd-003-fake-token"
 export RAILWAY_ENVIRONMENT="production"
 export DRY_RUN=false SKIP_IMAGE_VALIDATION=false
+export DEPLOY_POLL_INTERVAL=0 HEALTH_CHECK_RETRY_DELAY=0
 cd "$SANDBOX"
 
 PASSED=0
@@ -59,6 +86,7 @@ check() {
 
 capture() {
   : > "$CALL_LOG"
+  rm -f "$DEPLOY_POLL_COUNT_FILE"
   if OUTPUT=$("$@" 2>&1); then STATUS=0; else STATUS=$?; fi
 }
 
@@ -268,8 +296,13 @@ for target in prod ppd; do
   check "deploy $target valida antes de terminar DRY_RUN" validated_with_docker
 done
 
+both_railway_mutations_called() {
+  grep -q '^curl ' "$CALL_LOG" &&
+    grep -q 'serviceInstanceUpdate' "$CALL_LOG" &&
+    grep -q 'serviceInstanceDeploy' "$CALL_LOG"
+}
 simulated_deploy_succeeded() {
-  [[ "$STATUS" -eq 0 && "$(grep -c '^curl ' "$CALL_LOG")" -eq 2 ]] &&
+  [[ "$STATUS" -eq 0 ]] && both_railway_mutations_called &&
     [[ "$(head -n 1 "$CALL_LOG")" == docker\ info* ]] &&
     [[ "$(sed -n '2p' "$CALL_LOG")" == docker\ manifest\ inspect* ]]
 }
@@ -291,7 +324,7 @@ for target in dev qa; do
     capture env SKIP_IMAGE_VALIDATION="$skip" ./scripts/deploy-railway.sh apps/api-leetcode/prod.json
     check "deploy legítimo $target, skip=$skip, sigue funcionando" test "$STATUS" -eq 0
     check "deploy $target, skip=$skip, completa ambas mutaciones simuladas" \
-      test "$(grep -c '^curl ' "$CALL_LOG")" -eq 2
+      both_railway_mutations_called
   done
 done
 
