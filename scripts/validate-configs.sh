@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly ALLOWED_KEYS='["app","environment","image","railwayProject","railwayProjectId","railwayEnvironment","railwayEnvironmentId","railwayService","railwayServiceId","deployedAt","deployedBy","commitSha","notes","imageDigest"]'
+readonly ALLOWED_KEYS='["app","environment","image","railwayProject","railwayProjectId","railwayEnvironment","railwayEnvironmentId","railwayService","railwayServiceId","deployedAt","deployedBy","commitSha","notes","imageDigest","healthUrl"]'
 readonly UUID_PATTERN='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
 readonly BASE_SHA="${1:-}"
 errors=0
